@@ -64,7 +64,11 @@ class _FlowBase(unittest.IsolatedAsyncioTestCase):
         q = await self.to_month(q, self.day)
         days = [b[1] for b in buttons(q.edits[-1][1]) if b[1].startswith("bk:day:")]
         self.assertNotIn("bk:day:" + self.day.isoformat(), days)
-        self.assertIn("bk:day:" + (self.day + timedelta(days=1)).isoformat(), days)
+        nxt = self.day + timedelta(days=1)
+        if nxt.month != self.day.month:  # the Monday is a month's last day: Tuesday is on the next page
+            q = await self.to_month(q, nxt)
+            days = [b[1] for b in buttons(q.edits[-1][1]) if b[1].startswith("bk:day:")]
+        self.assertIn("bk:day:" + nxt.isoformat(), days)
         paths = [r[1] for r in self.backend.requests]
         self.assertTrue(any(p.startswith("/book_dates/") for p in paths))
         self.assertFalse(any(p.startswith("/timetable/dates/") for p in paths))

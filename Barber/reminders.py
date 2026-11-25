@@ -1,8 +1,9 @@
 """
 Visit reminders in Telegram, 24 h and 2 h before the appointment.
 
-Altegio has no webhooks, so a JobQueue job polls every REMINDER_INTERVAL seconds
-(default 10 min): it lists the next day's appointments per location, finds the
+Altegio has no webhooks, so it is polled: on Vercel by api/cron_reminders.py every 30 minutes from
+06:00 to 20:30 Kyiv (UTC 4–18, see vercel.json), in polling mode by a JobQueue job every
+REMINDER_INTERVAL seconds (default 30 min). Each pass lists the next day's appointments per location, finds the
 client's chat, and sends each reminder once ("✅ Буду" / "🔁 Перенести").
 
 A chat is found by, in order:
@@ -34,7 +35,7 @@ logger = logging.getLogger(__name__)
 # The 24 h reminder is skipped once it is too close to the 2 h one.
 WINDOWS = {
     "24h": (timedelta(hours=3), timedelta(hours=24)),
-    "2h": (timedelta(minutes=0), timedelta(hours=2)),
+    "2h": (timedelta(minutes=0), timedelta(hours=2, minutes=15)),  # 30-min cron: sent 1:45–2:15 before
 }
 LOOKAHEAD = timedelta(hours=24, minutes=15)
 
@@ -139,7 +140,7 @@ async def run_reminders(client, links, locations: Dict[int, str], send: SendFn,
                 await send(chat_id=chat, text=text, reply_markup=markup)
                 sent += 1
             except (Forbidden, BadRequest) as e:
-                # Permanent for this chat: mark it so a blocked chat is not retried every 10 min.
+                # Permanent for this chat: mark it so a blocked chat is not retried on every pass.
                 logger.info("reminders: chat %s refused the reminder: %s", chat, e)
             except TelegramError as e:
                 # Timeouts, flood control, network: leave it unmarked, the next pass retries.

@@ -4,7 +4,7 @@ Waitlist: "tell me if a time frees up".
 - In the bot's booking, the time step has a "🔔 Повідомити, якщо звільниться" button (new bookings
   with a chosen barber). It stores the client's wish: barber, service, day — and the start times
   that were free at that moment.
-- Every 10 minutes (api/cron_reminders.py), and right after a client cancels in the bot, each
+- On every cron pass (api/cron_reminders.py, every 30 min, UTC 4–18), and right after a client cancels in the bot, each
   wish is checked against Altegio's online-booking times. Times that were not free before are
   "freed": the client gets them with a button that opens booking straight on that day.
 - A wish lives until its day has passed, the client removes it (/waitlist), or it was notified

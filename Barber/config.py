@@ -88,7 +88,7 @@ def booking_locations():
     return {loc: names.get(loc, "Custom True #%d" % loc) for loc in ids}
 
 
-REMINDER_INTERVAL = int(os.getenv("REMINDER_INTERVAL", "600"))  # seconds between Altegio polls
+REMINDER_INTERVAL = int(os.getenv("REMINDER_INTERVAL", "1800"))  # seconds between Altegio polls (polling mode)
 
 # --- Chat menu button (left of the message field).
 # "booking" (default): the shop's Altegio online-booking page, as the live bot has today.

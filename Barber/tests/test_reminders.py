@@ -36,6 +36,18 @@ class DueKindTests(unittest.TestCase):
         self.assertEqual(reminders.due_kind(self.appt(10), NOW), "2h")
         self.assertIsNone(reminders.due_kind(self.appt(-5), NOW))
 
+    def test_two_hour_window_fits_a_30_minute_cron(self):
+        """The cron runs every 30 min (UTC 4–18), so the 2 h reminder goes out 1:45–2:15 before."""
+        self.assertEqual(reminders.due_kind(self.appt(130), NOW), "2h")    # 2:10
+        self.assertEqual(reminders.due_kind(self.appt(135), NOW), "2h")    # 2:15, upper bound included
+        self.assertIsNone(reminders.due_kind(self.appt(140), NOW))         # 2:20 — the next pass sends it
+        self.assertEqual(reminders.due_kind(self.appt(181), NOW), "24h")   # 3:01 — still the day-before one
+        # any visit is caught: some pass of a 30-minute grid always lands 1:45–2:15 before it
+        for start_min in range(0, 60):
+            left = [start_min + 120 - k for k in range(-60, 61, 30)]
+            self.assertTrue(any(reminders.due_kind(self.appt(m), NOW) == "2h" and 105 <= m <= 135 for m in left),
+                            start_min)
+
     def test_inactive_skipped(self):
         for status in ("cancelled", "arrived", "no_show"):
             self.assertIsNone(reminders.due_kind(self.appt(60, status), NOW))

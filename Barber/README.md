@@ -15,7 +15,7 @@ A Telegram bot for barbershops with two features:
 - The bot code is `bot.py` + `booking.py`, `menu.py`, `reminders.py`, `voice.py`, `texts.py`.
   `api/webhook.py` handles each Telegram update with a fresh Application; conversation state
   lives in the database (`ptb_persistence.py`). Visit reminders run from Vercel Cron every
-  10 minutes (`api/cron_reminders.py`, `CRON_SECRET`). `python bot.py` still runs the same bot
+  30 minutes, UTC 4–18 only (`api/cron_reminders.py`, `CRON_SECRET`; no night runs, so Neon sleeps). `python bot.py` still runs the same bot
   in polling mode for local development (stop the webhook first or use a test bot).
 - Data: Neon Postgres `barber-games-db` (`DATABASE_URL`).
 - Booking needs `ALTEGIO_PARTNER_TOKEN` and `ALTEGIO_USER_TOKEN` in Vercel; while they are empty,

@@ -9,7 +9,7 @@ The team (barbers) in the bot.
   only his numbers. At 9:00 he gets his day (api/cron_digest.py).
 - Notifications to the barber about his clients: new booking, moved visit, cancellation —
   right away for actions made through the bot, and from any source (admin, phone, widget)
-  by comparing Altegio's next 48 hours every 10 minutes (sync_changes, run by the cron).
+  by comparing Altegio's next 48 hours on every cron pass (sync_changes; every 30 min, UTC 4–18).
   Each event is sent once (a mark per appointment/event/time in the store).
 """
 from __future__ import annotations

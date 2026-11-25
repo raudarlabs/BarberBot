@@ -1,5 +1,6 @@
 """
-GET /api/cron_reminders — visit reminders, run by Vercel Cron (see vercel.json, every 10 minutes).
+GET /api/cron_reminders — visit reminders, run by Vercel Cron (see vercel.json): every 30 minutes, UTC 4–18
+(06:00–20:30 Kyiv in winter, 07:00–21:30 in summer). Nothing runs at night, so the Neon database can sleep.
 
 Replaces the polling bot's JobQueue job: one pass of reminders.run_reminders over the next
 day of Altegio appointments; already-sent reminders are remembered in the database, so
