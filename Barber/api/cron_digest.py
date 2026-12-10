@@ -31,6 +31,8 @@ import _kv  # noqa: E402
 import admin  # noqa: E402
 import admin_notify  # noqa: E402
 import bot  # noqa: E402
+import health  # noqa: E402
+import weekly  # noqa: E402
 import team  # noqa: E402
 
 logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO)
@@ -38,7 +40,7 @@ logger = logging.getLogger("cron_digest")
 DIGEST_HOUR = 9
 
 
-async def run_once(force=False) -> dict:
+async def run_once(force=False, weekly_forced=False) -> dict:
     now_kyiv = _games.kyiv_now()
     if not force and now_kyiv.hour != DIGEST_HOUR:
         return {"ok": True, "skipped": "not %d:00 in Kyiv" % DIGEST_HOUR}
@@ -51,6 +53,7 @@ async def run_once(force=False) -> dict:
         return {"ok": True, "skipped": "already sent today"}
     app = Application.builder().token(bot.TELEGRAM_BOT_TOKEN).job_queue(None).build()
     sent = staff_sent = 0
+    weekly_sent = False
     async with app:
         bot.prepare(app)
         client = app.bot_data.get("altegio")
@@ -61,6 +64,11 @@ async def run_once(force=False) -> dict:
             from datetime import datetime
             now = datetime.now(client.tz)
             text = await admin.digest_text(client, locations, now) if ids else ""
+            if text:
+                try:  # the bot's own state: Altegio tokens and the database
+                    text += "\n\n" + health.status_line(await health.check(client, locations, app.bot, now))
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("digest health line failed: %s", e)
             for chat_id in ids:
                 try:
                     await app.bot.send_message(chat_id=chat_id, text=text, reply_markup=InlineKeyboardMarkup(
@@ -68,6 +76,16 @@ async def run_once(force=False) -> dict:
                     sent += 1
                 except TelegramError as e:
                     logger.warning("digest to %s failed: %s", chat_id, e)
+            # Mondays: last week against the week before.
+            if ids and (now.weekday() == 0 or weekly_forced):
+                try:
+                    report = await weekly.text(client, locations, now)
+                    for chat_id in ids:
+                        await app.bot.send_message(chat_id=chat_id, text=report, reply_markup=InlineKeyboardMarkup(
+                            [[admin.dashboard_button("📊 Відкрити дашборд")]]))
+                    weekly_sent = True
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("weekly report failed: %s", e)
             # Each barber: his own day (nothing on his day off).
             for sid, m in staff.items():
                 try:
@@ -79,7 +97,7 @@ async def run_once(force=False) -> dict:
                     logger.warning("staff digest %s failed: %s", sid, e)
         finally:
             await client.aclose()
-    return {"ok": True, "sent": sent, "staff_sent": staff_sent}
+    return {"ok": True, "sent": sent, "staff_sent": staff_sent, **({"weekly": True} if weekly_sent else {})}
 
 
 class handler(BaseHTTPRequestHandler):
@@ -96,9 +114,10 @@ class handler(BaseHTTPRequestHandler):
         if not secret or not hmac.compare_digest(self.headers.get("Authorization", "").encode(),
                                                  ("Bearer " + secret).encode()):
             return self._reply(401, {"ok": False})
-        force = dict(parse_qsl(urlparse(self.path).query)).get("force") == "1"
+        q = dict(parse_qsl(urlparse(self.path).query))
+        force = q.get("force") == "1"
         try:
-            self._reply(200, asyncio.run(run_once(force)))
+            self._reply(200, asyncio.run(run_once(force, weekly_forced=force and q.get("weekly") == "1")))
         except Exception:
             logger.exception("digest failed")
             self._reply(500, {"ok": False})

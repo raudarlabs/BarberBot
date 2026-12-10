@@ -32,7 +32,9 @@ from telegram.ext import CallbackQueryHandler, ContextTypes, MessageHandler, fil
 
 import texts as T
 from altegio import AltegioError, normalize_phone
+import bonuses
 import free_windows
+import portfolio
 import visit_calendar
 from reminders import move_confirm_buttons
 
@@ -57,6 +59,7 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(T.MENU_REPEAT), KeyboardButton(T.MENU_VISITS)],
             [KeyboardButton(T.MENU_STYLE), KeyboardButton(T.MENU_GAMES)],
             [KeyboardButton(T.MENU_PRICES), KeyboardButton(T.MENU_CONTACTS)],
+            [KeyboardButton(T.MENU_BONUS)],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -196,6 +199,7 @@ async def on_prices_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if services:
         rows.append([InlineKeyboardButton(T.PRICES_BOOK.format(staff=name.split()[0] if name else ""),
                                           callback_data="bk:go:%d:%d" % (loc, staff_id))])
+        rows += await portfolio.button_row(context.application.bot_data.get("links"), loc, staff_id, name)
     rows.append([InlineKeyboardButton(T.PRICES_BACK, callback_data="pr:loc:%d" % loc)])
     await _edit_or_send(update, text, InlineKeyboardMarkup(rows))
 
@@ -293,6 +297,7 @@ ROUTES = {
     T.MENU_PRICES: show_prices,
     T.MENU_CONTACTS: show_contacts,
     T.MENU_FREE: free_windows.show,
+    T.MENU_BONUS: bonuses.show,
 }
 
 

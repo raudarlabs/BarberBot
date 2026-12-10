@@ -205,6 +205,11 @@ def period(p: str, today: date) -> dict:
         pf, pl = _prev_month(first), first - timedelta(days=1)
         return {"first": first, "last": last, "prev_first": pf, "prev_last": pl,
                 "label": "%s %d" % (MONTHS_UK[first.month - 1].capitalize(), first.year)}
+    if p == "lastweek":  # the last full Monday–Sunday week, against the one before
+        first = today - timedelta(days=today.weekday() + 7)
+        last = first + timedelta(days=6)
+        return {"first": first, "last": last, "prev_first": first - timedelta(days=7),
+                "prev_last": first - timedelta(days=1), "label": "Минулий тиждень"}
     if p == "month":
         first, last = _month_start(today), today
         pf = _prev_month(today)

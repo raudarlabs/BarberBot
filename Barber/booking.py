@@ -44,6 +44,9 @@ from telegram.ext import (
 )
 
 import admin_notify
+import bonuses
+import health
+import portfolio
 import team
 import visit_calendar
 import texts as T
@@ -103,6 +106,7 @@ async def _show(update: Update, text: str, markup=None):
 
 async def _api_failed(update, context, e):
     logger.warning("Altegio call failed: %s", e)
+    await health.report(getattr(context, "bot", None), e)  # a dead token: the admins hear about it now
     await _show(update, T.API_ERROR)
     return await _finish(update, context, None)
 
@@ -283,8 +287,9 @@ async def show_services(update, context):
     buttons = [[InlineKeyboardButton(
         s.title + (" · " + s.price_label if s.price_label else ""), callback_data="bk:svc:%d" % s.id)]
         for s in services]
+    works = await portfolio.button_row(_deps(context)[1], bk["loc"], bk["staff_id"], bk["staff_name"])
     await _show(update, T.PICK_SERVICE.format(staff=bk["staff_name"]),
-                InlineKeyboardMarkup(buttons + [_nav("stf")]))
+                InlineKeyboardMarkup(buttons + works + [_nav("stf")]))
     return SERVICE
 
 
@@ -897,6 +902,12 @@ async def on_confirm(update, context):
             user = update.effective_user
             name = bk.get("name") or " ".join(x for x in (user.first_name, user.last_name) if x)
             api_id = bk.setdefault("api_id", "tg-%d-%d" % (chat_id, int(time.time() * 1000)))
+            if "bonus" not in bk:  # the best active bonus goes into the visit's comment (one per visit)
+                try:
+                    bk["bonus"] = await bonuses.best(links, chat_id)
+                except Exception:  # noqa: BLE001 — never block a booking on bonus bookkeeping
+                    logger.exception("booking: bonus lookup failed")
+                    bk["bonus"] = None
             try:
                 appt = await client.create_appointment(
                     bk["loc"], bk["staff_id"], [svc], start, bk["phone"], name,
@@ -910,6 +921,8 @@ async def on_confirm(update, context):
                     raise
             text = T.BOOKED.format(staff=bk["staff_name"], service=svc.title, when=T.when(start),
                                    location=locations.get(bk["loc"], ""))
+            if bk.get("bonus"):
+                text += "\n\n🎁 Ваша знижка −%d%% врахована — адміністратор побачить її в записі." % bk["bonus"]["pct"]
     except AltegioError as e:
         if e.status in (409, 422):  # slot taken between listing and booking
             return await show_times(update, context, prefix=T.SLOT_TAKEN)
@@ -922,6 +935,9 @@ async def on_confirm(update, context):
             await links.remember_client_id(bk["loc"], bk["phone"], appt.client_id)
         if not bk.get("reschedule"):
             await links.remember_last(chat_id, bk["loc"], appt.id)  # "🔁 Як минулого разу"
+            if bk.get("bonus"):
+                await bonuses.consume(links, chat_id, bk["bonus"], appt.id)
+            await bonuses.after_booking(getattr(context, "bot", None), links, chat_id)  # "приведи друга"
         # A reminder for a window we are already inside would just repeat this message.
         hours = (start - datetime.now(client.tz)).total_seconds() / 3600
         stamp = int(start.timestamp())
@@ -958,6 +974,8 @@ async def on_confirm(update, context):
         else:
             note = admin_notify.booked_text(*who, bk.get("staff_name", ""), svc.title, T.when(start),
                                             locations.get(bk["loc"], ""))
+            if bk.get("bonus"):
+                note += "\n" + bonuses.comment(bk["bonus"])
         if admin_notify.notify_chat_ids():
             await admin_notify.notify_admins(context, note + (T.MOCK_NOTE if client.is_mock else ""))
     except Exception:
@@ -976,6 +994,8 @@ def _comment(bk) -> str:
     comment = "Запис через Telegram-бот"
     if bk.get("style"):
         comment += "; стрижка з ШІ-підбору: «%s»" % bk["style"]["name"]
+    if bk.get("bonus"):
+        comment += "; " + bonuses.comment(bk["bonus"])
     return comment
 
 

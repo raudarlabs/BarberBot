@@ -364,9 +364,15 @@
       }
       const src = d.bot.sources;
       if (src) {
-        const SRCN = { site: 'Кнопка на сайті', qr_desk: 'QR на рецепції', qr_mirror: 'QR на дзеркалі', instagram: 'Instagram', other: 'Інше посилання' };
+        const SRCN = { site: 'Кнопка на сайті', qr_desk: 'QR на рецепції', qr_mirror: 'QR на дзеркалі', instagram: 'Instagram', referral: 'Запросили друзі', other: 'Інше посилання' };
         html += `<div class="card"><h2>Звідки приходять у бот <span>нові люди · відкриття</span></h2><table><tr><th></th><th>Нових за місяць</th><th>Нових усього</th><th>Відкриттів за місяць</th></tr>${Object.keys(SRCN).map((k) =>
           `<tr><td>${SRCN[k]}</td><td>${(src[k] || {}).joined_month || 0}</td><td>${(src[k] || {}).joined_all || 0}</td><td>${(src[k] || {}).opens_month || 0}</td></tr>`).join('')}</table></div>`;
+      }
+      const loy = d.bot.loyalty;
+      if (loy) {
+        const LN = { referral_joined: 'Прийшли за запрошенням', referral_booked: 'З них записалися (бонус обом)', birthday_greeted: 'Привітали з днем народження' };
+        html += `<div class="card"><h2>Бонуси <span>−10% за друга · −15% на день народження</span></h2><table><tr><th></th><th>За місяць</th><th>Усього</th></tr>${Object.keys(LN).map((k) =>
+          `<tr><td>${LN[k]}</td><td>${(loy[k] || {}).month || 0}</td><td>${(loy[k] || {}).all || 0}</td></tr>`).join('')}</table></div>`;
       }
     }
     return html || '<p class="msg">Немає даних</p>';

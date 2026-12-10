@@ -283,6 +283,11 @@ async def on_cancel_visit(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
     logger.info("visit %s/%s cancelled by chat %s", loc, appt_id, update.effective_chat.id)
     await admin_notify.count_event("cancelled")
+    try:  # a bonus used on this visit comes back
+        import bonuses
+        await bonuses.restore(links, appt_id)
+    except Exception:
+        logger.exception("cancel %s/%s: bonus restore failed", loc, appt_id)
     try:
         import team  # late import: team -> admin -> ... keeps module loading simple
         await team.notify_staff(getattr(context, "bot", None), appt.staff_id, "cancelled", appt.id, appt.start,

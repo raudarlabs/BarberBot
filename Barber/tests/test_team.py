@@ -80,7 +80,7 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         token, chat = await self.link_igor()
         self.assertIn("Вітаю, Ігор Халай", chat.sent[-1][0])
         self.assertEqual((await team.members())[IGOR]["chat"], BARBER)
-        self.assertEqual(self.bot.commands[-1], (BARBER, ["start", "book", "admin", "post"]))
+        self.assertEqual(self.bot.commands[-1], (BARBER, ["start", "book", "admin", "post", "work"]))
         # the same link again: refused
         other = FakeChat(888)
         self.ctx.args = ["team_" + token]
@@ -141,7 +141,7 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         await self.link_igor()
         self.bot.commands.clear()
         self.assertEqual(await team.refresh_commands(self.bot), 2)  # the barber and the admin
-        self.assertEqual(sorted(self.bot.commands), sorted([(BARBER, ["start", "book", "admin", "post"]),
+        self.assertEqual(sorted(self.bot.commands), sorted([(BARBER, ["start", "book", "admin", "post", "work"]),
                                                             (ADMIN, ["start", "book", "admin", "post"])]))
         self.assertEqual(await team.refresh_commands(self.bot), 0)
 

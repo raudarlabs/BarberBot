@@ -43,7 +43,7 @@ TEAM_CHAT = "bb:team_chat"  # hash: chat_id -> staff_id
 INVITE = "bb:invite:"       # + token -> staff_id, 7 days
 SNAP = "bb:snap:"           # + location -> {appointment_id: [staff_id, start, client, phone, service]}
 MARK = "bb:tn:"             # + appointment:event:start -> "1" (notified once)
-COMMANDS_MARK = "bb:cmds:v3"  # bump to re-send every barber's command list once (cron)
+COMMANDS_MARK = "bb:cmds:v4"  # bump to re-send every barber's command list once (cron)
 INVITE_TTL = 7 * 86400
 MARK_TTL = 4 * 86400
 WINDOW = timedelta(hours=48)
@@ -255,7 +255,8 @@ def me_panel() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🕳 Мої вікна сьогодні", callback_data="tm:free:0"),
          InlineKeyboardButton("🕳 Завтра", callback_data="tm:free:1")],
         [admin.dashboard_button("📊 Моя статистика"), InlineKeyboardButton("☀️ Мій день", callback_data="tm:day")],
-        [InlineKeyboardButton("📢 Оголошення всім клієнтам", callback_data="bc:new")],
+        [InlineKeyboardButton("📸 Додати роботу", callback_data="pf:new"),
+         InlineKeyboardButton("📢 Оголошення всім", callback_data="bc:new")],
     ])
 
 
@@ -268,8 +269,10 @@ def _commands(is_admin: bool, is_staff: bool = True) -> list:
     post = BotCommand("post", "Оголошення всім клієнтам бота")
     if is_admin:
         return cmds + [BotCommand("admin", "Адмін-панель: записи, вікна, дашборд"), post] + \
-            ([BotCommand("me", "Мій графік як майстра")] if is_staff else [])
-    return cmds + [BotCommand("admin", "Мій графік, вікна, статистика"), post]
+            ([BotCommand("me", "Мій графік як майстра"), BotCommand("work", "Додати фото своєї роботи")]
+             if is_staff else [])
+    return cmds + [BotCommand("admin", "Мій графік, вікна, статистика"), post,
+                   BotCommand("work", "Додати фото своєї роботи")]
 
 
 async def _set_commands(bot, chat_id: int, is_admin: bool, is_staff: bool = True) -> None:

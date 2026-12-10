@@ -38,7 +38,9 @@ from openai_service import analyze_photo_and_get_hairstyles, generate_all_hairst
 import admin
 import admin_notify
 import booking
+import bonuses
 import broadcast
+import portfolio
 import menu
 import reminders
 import comeback
@@ -71,12 +73,14 @@ MAIN_MENU_KEYBOARD = menu.main_menu_keyboard()
 
 
 # Where people open the bot from: t.me/custom_true_bot?start=<source> (site button, QR codes).
-START_SOURCES = ("site", "qr_desk", "qr_mirror", "instagram")
+START_SOURCES = ("site", "qr_desk", "qr_mirror", "instagram", "referral")
 FIRST_SOURCE = "bb:src"  # hash: chat id -> the source it first came from
 
 
 async def track_start_source(chat_id: int, arg: str) -> Optional[str]:
     """Count an open from a known source, and a new person the first time this chat brings one."""
+    if (arg or "").startswith("ref_"):  # a friend's personal link (bonuses.py)
+        arg = "referral"
     src = arg if arg in START_SOURCES else ("other" if re.fullmatch(r"[a-z0-9_]{2,32}", arg or "") else None)
     if src is None:
         return None
@@ -94,6 +98,16 @@ async def track_start_source(chat_id: int, arg: str) -> Optional[str]:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handles /start command (also /start <source> from the site and the QR codes)."""
     args = getattr(context, "args", None) or []
+    if args and args[0].startswith("ref_"):  # «приведи друга»: only people new to the bot count
+        links = context.application.bot_data.get("links")
+        try:
+            chat_id = update.effective_chat.id
+            known = (await asyncio.to_thread(_kv.pipeline, ["HMGET", FIRST_SOURCE, str(chat_id)]))[0][0]
+            is_new = not known and not (links is not None and await links.phone_for_chat(chat_id))
+            if links is not None:
+                await bonuses.attach(context.bot, links, chat_id, args[0][4:], is_new)
+        except Exception:  # noqa: BLE001 — /start must always answer
+            logger.exception("referral attach failed")
     if args:
         await track_start_source(update.effective_chat.id, args[0])
     await update.message.reply_text(texts.WELCOME, reply_markup=MAIN_MENU_KEYBOARD)
@@ -283,6 +297,10 @@ def add_handlers(app: Application, persistent: bool = False) -> Application:
     # AI haircut photo handler while it is open; it matches nothing otherwise.
     app.add_handler(broadcast.build_handler(persistent=persistent))
     for h in broadcast.handlers():
+        app.add_handler(h)
+    app.add_handler(bonuses.build_handler(persistent=persistent))  # «🎂 Вказати день народження»
+    app.add_handler(portfolio.build_handler(persistent=persistent))  # a barber adds a photo of his work
+    for h in portfolio.handlers():
         app.add_handler(h)
     # Booking first: its contact/text steps must win over the catch-all text handler below.
     app.add_handler(booking.build_handler(persistent=persistent))

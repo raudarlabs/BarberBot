@@ -81,7 +81,7 @@ async def _report(p: str, staff_id, admin: bool) -> dict:
         await client.aclose()
 
 
-START_SOURCES = ("site", "qr_desk", "qr_mirror", "instagram", "other")
+START_SOURCES = ("site", "qr_desk", "qr_mirror", "instagram", "referral", "other")
 
 
 def _sources() -> dict:
@@ -104,7 +104,16 @@ def _bot() -> dict:
     import admin  # the bot's counters
     import admin_notify  # booking funnel counters
     return {"events": admin._event_counts(), "chats": admin._chat_counts(), "sources": _sources(),
-            "funnel": admin_notify.funnel_counts()}
+            "funnel": admin_notify.funnel_counts(), "loyalty": _loyalty()}
+
+
+def _loyalty() -> dict:
+    """«Приведи друга» and birthday greetings (bonuses.py): this month and all time."""
+    month = _games.month_id()
+    names = ("referral_joined", "referral_booked", "birthday_greeted")
+    vals = _kv.pipeline(*[c for n in names for c in (["GET", "stats:bot:%s:%s" % (n, month)], ["GET", "stats:bot:" + n])])
+    nums = [int(float(v)) if v else 0 for v in vals]
+    return {n: {"month": nums[2 * i], "all": nums[2 * i + 1]} for i, n in enumerate(names)}
 
 
 def handle(req):
@@ -116,7 +125,7 @@ def handle(req):
     staff = who.get("staff")
     if admin and str(req.query.get("staff", "")).isdigit():
         staff = int(req.query["staff"])
-    key = "bb:dash3:%s:%s:%s" % (p, staff or "all", "a" if admin else "s")
+    key = "bb:dash4:%s:%s:%s" % (p, staff or "all", "a" if admin else "s")
     data = None
     if req.query.get("fresh") != "1":
         cached = _kv.cmd("GET", key)

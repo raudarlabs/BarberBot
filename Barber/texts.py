@@ -141,9 +141,10 @@ LEGACY_GAMES_UK = "Ігровуха"
 MENU_UPDATED = "Меню оновлено 👇"
 MENU_PLACEHOLDER = "Оберіть дію або надішліть голосове 🎙"
 MENU_FREE = "⚡ Вільно сьогодні"
+MENU_BONUS = "🎁 Бонуси"
 # Menu buttons other than "📅 Записатися" (that one starts the booking itself).
 MENU_REGEX = "^(%s)$" % "|".join(re.escape(x) for x in (
-    MENU_VISITS, MENU_STYLE, MENU_GAMES, MENU_PRICES, MENU_CONTACTS, MENU_FREE, LEGACY_STYLE, LEGACY_GAMES,
+    MENU_VISITS, MENU_STYLE, MENU_GAMES, MENU_PRICES, MENU_CONTACTS, MENU_FREE, MENU_BONUS, LEGACY_STYLE, LEGACY_GAMES,
     LEGACY_STYLE_UK, LEGACY_GAMES_UK))
 
 WELCOME = (
@@ -153,6 +154,7 @@ WELCOME = (
     "👤 Мій запис — ваші візити, перенесення, скасування\n"
     "✂️ Підібрати стрижку — надішліть селфі, і ШІ покаже 6 стрижок на вашому фото\n"
     "🎮 Ігри — 5 міні-ігор і щомісячний рейтинг\n"
+    "🎁 Бонуси — знижка за друга й на день народження\n"
     "💈 Послуги й ціни · 📍 Контакти"
 )
 HELP = (

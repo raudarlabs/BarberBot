@@ -24,8 +24,10 @@ for p in (ROOT_DIR, API_DIR):
 from telegram.ext import Application  # noqa: E402
 
 import bot  # noqa: E402
+import bonuses  # noqa: E402
 import broadcast  # noqa: E402
 import comeback  # noqa: E402
+import health  # noqa: E402
 import free_windows  # noqa: E402
 import reminders  # noqa: E402
 import reviews  # noqa: E402
@@ -48,6 +50,10 @@ async def run_once() -> dict:
             return {"ok": True, "sent": 0, "skipped": "altegio_not_configured"}
         locations = app.bot_data.get("locations") or {}
         try:
+            try:  # tokens and database: tell the admins at once when the bot cannot work
+                out["health"] = await health.check(client, locations, app.bot)
+            except Exception:
+                logger.exception("health check failed")
             if reminders_on:
                 out["sent"] = await reminders.run_reminders(client, app.bot_data["links"], locations,
                                                             app.bot.send_message)
@@ -78,6 +84,11 @@ async def run_once() -> dict:
             except Exception:
                 logger.exception("waitlist failed")
                 out["waitlist_told"] = "error"
+            try:  # 10:xx Kyiv, once a day: birthday greetings with −15%
+                out["birthdays"] = await bonuses.run_birthdays(app.bot, app.bot_data["links"])
+            except Exception:
+                logger.exception("birthdays failed")
+                out["birthdays"] = "error"
             try:  # scheduled announcements to all bot users whose time has come
                 out["announcements_sent"] = await broadcast.run_due(app.bot, app.bot_data["links"])
             except Exception:
