@@ -63,6 +63,7 @@ def panel() -> InlineKeyboardMarkup:
         [dashboard_button(), InlineKeyboardButton("☀️ Дайджест", callback_data="adm:digest")],
         [InlineKeyboardButton("📈 Коротко в чаті", callback_data="adm:stats"),
          InlineKeyboardButton("👥 Команда", callback_data="adm:team")],
+        [InlineKeyboardButton("📢 Оголошення всім клієнтам", callback_data="bc:new")],
     ])
 
 

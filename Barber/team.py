@@ -43,7 +43,7 @@ TEAM_CHAT = "bb:team_chat"  # hash: chat_id -> staff_id
 INVITE = "bb:invite:"       # + token -> staff_id, 7 days
 SNAP = "bb:snap:"           # + location -> {appointment_id: [staff_id, start, client, phone, service]}
 MARK = "bb:tn:"             # + appointment:event:start -> "1" (notified once)
-COMMANDS_MARK = "bb:cmds:v2"  # bump to re-send every barber's command list once (cron)
+COMMANDS_MARK = "bb:cmds:v3"  # bump to re-send every barber's command list once (cron)
 INVITE_TTL = 7 * 86400
 MARK_TTL = 4 * 86400
 WINDOW = timedelta(hours=48)
@@ -255,6 +255,7 @@ def me_panel() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🕳 Мої вікна сьогодні", callback_data="tm:free:0"),
          InlineKeyboardButton("🕳 Завтра", callback_data="tm:free:1")],
         [admin.dashboard_button("📊 Моя статистика"), InlineKeyboardButton("☀️ Мій день", callback_data="tm:day")],
+        [InlineKeyboardButton("📢 Оголошення всім клієнтам", callback_data="bc:new")],
     ])
 
 
@@ -262,30 +263,36 @@ async def send_staff_panel(chat) -> None:
     await chat.send_message(STAFF_PANEL_TITLE, reply_markup=me_panel())
 
 
-def _commands(is_admin: bool) -> list:
+def _commands(is_admin: bool, is_staff: bool = True) -> list:
     cmds = [BotCommand("start", "Головне меню"), BotCommand("book", "Записатися")]
+    post = BotCommand("post", "Оголошення всім клієнтам бота")
     if is_admin:
-        return cmds + [BotCommand("admin", "Адмін-панель: записи, вікна, дашборд"),
-                       BotCommand("me", "Мій графік як майстра")]
-    return cmds + [BotCommand("admin", "Мій графік, вікна, статистика")]
+        return cmds + [BotCommand("admin", "Адмін-панель: записи, вікна, дашборд"), post] + \
+            ([BotCommand("me", "Мій графік як майстра")] if is_staff else [])
+    return cmds + [BotCommand("admin", "Мій графік, вікна, статистика"), post]
 
 
-async def _set_commands(bot, chat_id: int, is_admin: bool) -> None:
+async def _set_commands(bot, chat_id: int, is_admin: bool, is_staff: bool = True) -> None:
     try:
-        await bot.set_my_commands(_commands(is_admin), scope=BotCommandScopeChat(chat_id))
+        await bot.set_my_commands(_commands(is_admin, is_staff), scope=BotCommandScopeChat(chat_id))
     except TelegramError as e:
         logger.warning("set commands for %s: %s", chat_id, e)
 
 
 async def refresh_commands(bot) -> int:
-    """Once per COMMANDS_MARK: re-send the command list to every linked barber (after it changes)."""
+    """Once per COMMANDS_MARK: re-send the command list to every linked barber and every admin
+    (after it changes). Returns how many chats got it."""
     if (await _kvs(["SET", COMMANDS_MARK, "1", "NX"]))[0] is None:
         return 0
     ids = admin_notify.admin_chat_ids()
     team = await members()
-    for m in team.values():
-        await _set_commands(bot, int(m["chat"]), int(m["chat"]) in ids)
-    return len(team)
+    staff_chats = {int(m["chat"]) for m in team.values()}
+    for chat in staff_chats:
+        await _set_commands(bot, chat, chat in ids)
+    for chat in ids:
+        if chat not in staff_chats:
+            await _set_commands(bot, chat, True, is_staff=False)
+    return len(staff_chats | set(ids))
 
 
 async def staff_day_text(client, locations: Dict[int, str], sid: int, now: datetime,

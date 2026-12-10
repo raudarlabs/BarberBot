@@ -38,6 +38,7 @@ from openai_service import analyze_photo_and_get_hairstyles, generate_all_hairst
 import admin
 import admin_notify
 import booking
+import broadcast
 import menu
 import reminders
 import comeback
@@ -277,6 +278,11 @@ async def record_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 def add_handlers(app: Application, persistent: bool = False) -> Application:
     app.add_handler(TypeHandler(Update, record_chat), group=-1)  # runs before, never stops, the handlers below
     for h in team.handlers():  # /start team_<token> must win over the plain /start below; /me
+        app.add_handler(h)
+    # Announcements to all bot users (barbers/admins): its text/photo step must win over booking and the
+    # AI haircut photo handler while it is open; it matches nothing otherwise.
+    app.add_handler(broadcast.build_handler(persistent=persistent))
+    for h in broadcast.handlers():
         app.add_handler(h)
     # Booking first: its contact/text steps must win over the catch-all text handler below.
     app.add_handler(booking.build_handler(persistent=persistent))

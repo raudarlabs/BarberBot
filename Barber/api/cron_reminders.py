@@ -24,6 +24,7 @@ for p in (ROOT_DIR, API_DIR):
 from telegram.ext import Application  # noqa: E402
 
 import bot  # noqa: E402
+import broadcast  # noqa: E402
 import comeback  # noqa: E402
 import free_windows  # noqa: E402
 import reminders  # noqa: E402
@@ -77,6 +78,11 @@ async def run_once() -> dict:
             except Exception:
                 logger.exception("waitlist failed")
                 out["waitlist_told"] = "error"
+            try:  # scheduled announcements to all bot users whose time has come
+                out["announcements_sent"] = await broadcast.run_due(app.bot, app.bot_data["links"])
+            except Exception:
+                logger.exception("scheduled announcements failed")
+                out["announcements_sent"] = "error"
             try:
                 refreshed = await team.refresh_commands(app.bot)
                 if refreshed:
