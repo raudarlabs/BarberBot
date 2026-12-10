@@ -77,13 +77,17 @@ class HealthTests(Env):
         self.assertEqual([c for c, *_ in self.bot.out], [ADMIN])
         self.assertIn("ALTEGIO_USER_TOKEN", self.bot.out[0][1])
         await health.check(self.client, LOCATIONS, self.bot, now + timedelta(minutes=30))
-        self.assertEqual(len(self.bot.out), 1)                          # once a day
+        self.assertEqual(len(self.bot.out), 1)                          # not again before 14:00
+        await health.check(self.client, LOCATIONS, self.bot, now.replace(hour=15))
+        self.assertEqual(len(self.bot.out), 2)                          # still broken: once more after 14:00
+        await health.check(self.client, LOCATIONS, self.bot, now.replace(hour=18))
+        self.assertEqual(len(self.bot.out), 2)                          # twice a day at most
         self.assertIn("Не працює: Altegio (записи)", health.status_line(st))
         self.client.list_appointments = real
-        await health.check(self.client, LOCATIONS, self.bot, now + timedelta(hours=1))
+        await health.check(self.client, LOCATIONS, self.bot, now.replace(hour=19))
         self.assertIn("знову працює", self.bot.out[-1][1])
         n = len(self.bot.out)
-        await health.check(self.client, LOCATIONS, self.bot, now + timedelta(hours=2))
+        await health.check(self.client, LOCATIONS, self.bot, now.replace(hour=20))
         self.assertEqual(len(self.bot.out), n)                          # "fixed" only once
         self.assertEqual(health.status_line({"db": "ok", "altegio_user": "ok"}), "✅ Бот: Altegio і база працюють")
 

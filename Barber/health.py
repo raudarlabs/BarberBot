@@ -7,9 +7,10 @@ The bot watches itself: when it cannot work, the admins hear about it at once.
 - The database (Neon) does not answer → conversations, links and statistics stop.
 
 check() runs at the start of every reminders cron pass (api/cron_reminders.py); report() is also
-called when a client's own action fails with such an error. Each problem is announced once a day
-(a mark in the store; when the store itself is down, at most at 09:xx, 14:xx and 19:xx Kyiv), and a
-«✅ знову працює» follows when it is fixed. The 9:00 digest carries a one-line status.
+called when a client's own action fails with such an error. Each problem is announced twice a day while
+it lasts — once before 14:00 and once after (owner's choice; a mark in the store, and when the store
+itself is down, at 09:xx and 15:xx Kyiv) — and a «✅ знову працює» follows when it is fixed. The 9:00
+digest carries a one-line status.
 """
 from __future__ import annotations
 
@@ -31,7 +32,9 @@ import _kv  # noqa: E402
 
 logger = logging.getLogger(__name__)
 TZ = ZoneInfo("Europe/Kyiv")
-MARK = "bb:alert:%s:%s"     # kind, day -> "1": announced today
+MARK = "bb:alert:%s:%s"     # kind, day:half -> "1": announced in this half of the day
+SPLIT_HOUR = 14             # the day's two halves: before / after 14:00 Kyiv
+FALLBACK_HOURS = (9, 15)    # when the store is down: no marks, so only at these hours
 STATE = "bb:alert:open:%s"  # kind -> "1": a problem is open (for the "fixed" message)
 
 TEXTS = {
@@ -80,17 +83,18 @@ async def _kvs(*commands):
 
 
 async def alert(bot, kind: str, now: Optional[datetime] = None) -> bool:
-    """Announce a problem once a day. True when a message went out."""
+    """Announce a problem twice a day (once before and once after SPLIT_HOUR). True when a message went out."""
     if bot is None or kind not in TEXTS:
         return False
     now = now or datetime.now(TZ)
     try:
-        first = (await _kvs(["SET", MARK % (kind, now.date().isoformat()), "1", "EX", 2 * 86400, "NX"],
+        half = "%s:%s" % (now.date().isoformat(), "am" if now.hour < SPLIT_HOUR else "pm")
+        first = (await _kvs(["SET", MARK % (kind, half), "1", "EX", 2 * 86400, "NX"],
                            ["SET", STATE % kind, "1"]))[0]
         if first is None:
             return False
     except Exception:  # noqa: BLE001 — the store is down too: no marks, so only a few times a day
-        if not (now.hour in (9, 14, 19) and now.minute < 30):
+        if not (now.hour in FALLBACK_HOURS and now.minute < 30):
             return False
     return await _send(bot, TEXTS[kind]) > 0
 
