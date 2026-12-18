@@ -62,7 +62,8 @@ NO_FACE_MESSAGE = (
 )
 
 # --- Altegio booking + Telegram reminders (see README "Online booking & reminders")
-# Tokens: ALTEGIO_PARTNER_TOKEN, ALTEGIO_USER_TOKEN (read by altegio.make_client).
+# Tokens: ALTEGIO_PARTNER_TOKEN + ALTEGIO_CLIENT_ID + ALTEGIO_CLIENT_SECRET (OAuth application token);
+# the legacy ALTEGIO_USER_TOKEN works until 30 Dec 2026. Read by altegio.make_client.
 # ALTEGIO_MOCK=1 runs booking against fixtures/altegio.json when tokens are missing.
 DEFAULT_LOCATION_NAMES = {
     297851: "вул. Володимира Великого, 75",

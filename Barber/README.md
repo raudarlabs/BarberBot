@@ -18,8 +18,9 @@ A Telegram bot for barbershops with two features:
   30 minutes, UTC 4–18 only (`api/cron_reminders.py`, `CRON_SECRET`; no night runs, so Neon sleeps). `python bot.py` still runs the same bot
   in polling mode for local development (stop the webhook first or use a test bot).
 - Data: Neon Postgres `barber-games-db` (`DATABASE_URL`).
-- Booking needs `ALTEGIO_PARTNER_TOKEN` and `ALTEGIO_USER_TOKEN` in Vercel; while they are empty,
-  booking and reminders are switched off and the rest of the bot works.
+- Booking needs `ALTEGIO_PARTNER_TOKEN` plus `ALTEGIO_CLIENT_ID` and `ALTEGIO_CLIENT_SECRET` (OAuth
+  application token) in Vercel — or, until 30 Dec 2026 only, the legacy `ALTEGIO_USER_TOKEN`; while
+  they are empty, booking and reminders are switched off and the rest of the bot works.
 
 ## Architecture
 
@@ -218,7 +219,9 @@ bot's own `.env`. Without it the bot keeps links in memory, and they are lost on
 
 ```env
 ALTEGIO_PARTNER_TOKEN=...          # developer (partner) token
-ALTEGIO_USER_TOKEN=...             # business user token
+ALTEGIO_CLIENT_ID=...              # OAuth application (Developer Hub → the app → API Access)
+ALTEGIO_CLIENT_SECRET=...          # shown once when issued; reissuing invalidates the old one
+# ALTEGIO_USER_TOKEN=...           # legacy user token — stops working on 30 Dec 2026
 ALTEGIO_LOCATION_IDS=297851        # comma-separated, shown in this order
 # ALTEGIO_LOCATION_NAMES=297851=вул. Володимира Великого, 75;708761=вул. Гагаріна, 29/2
 # ALTEGIO_TZ=Europe/Kyiv
@@ -244,7 +247,18 @@ Location ids: 297851 = вул. Володимира Великого 75, 708761 
 
 ### Getting the Altegio tokens
 
-Every API call sends `Authorization: Bearer <partner token>, User <user token>`.
+Every API call sends `Authorization: Bearer <partner token>, User <access token>`.
+
+**From 30 Dec 2026 (OAuth, what the bot uses):** the access token is an *application token* —
+`POST https://api.alteg.io/oauth/token` with HTTP Basic `client_id:client_secret` and
+`grant_type=client_credentials` → `access_token`, valid one hour, no refresh token. `altegio.AppToken`
+requests it, keeps it in memory and in the store (`bb:altegio:oauth`) so cold starts reuse it, and
+on a 401 fetches a new one and retries once. Set it up with `bash scripts/altegio_oauth_setup.sh`
+(asks for the Client ID / Secret, checks them, writes them to Vercel), then redeploy. The app must
+be connected to the location and have access to appointments, clients, finances and analytics
+under **API Access**. Docs: developer.alteg.io → b2b-v1 → marketplace-oauth.
+
+**Before that (legacy user token):**
 
 1. **Partner token**: sign up for an Altegio developer account at
    [developer.alteg.io](https://developer.alteg.io) and copy the partner token from the account.

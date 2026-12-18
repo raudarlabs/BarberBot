@@ -1,8 +1,9 @@
 """
 The bot watches itself: when it cannot work, the admins hear about it at once.
 
-- Altegio refuses the user token (401/403 on bookings: ALTEGIO_USER_TOKEN expired, the password of
-  the bot's Altegio user changed) → bookings, reminders and barber notifications stop.
+- Altegio refuses the bot's access to bookings (401/403: the OAuth app was disconnected or its secret
+  reissued; before the OAuth switch, an expired ALTEGIO_USER_TOKEN) → bookings, reminders and barber
+  notifications stop.
 - Altegio refuses the partner token (barbers' list fails) → online booking in the bot stops.
 - The database (Neon) does not answer → conversations, links and statistics stop.
 
@@ -39,11 +40,12 @@ STATE = "bb:alert:open:%s"  # kind -> "1": a problem is open (for the "fixed" me
 
 TEXTS = {
     "altegio_user": (
-        "⚠️ Бот не може працювати із записами в Altegio: ключ користувача (ALTEGIO_USER_TOKEN) більше не діє.\n"
+        "⚠️ Altegio не приймає ключ доступу бота до записів.\n"
         "Зупинилися: запис через бот, «Мій запис», нагадування, сповіщення майстрам.\n\n"
-        "Найчастіше причина — змінили пароль користувача Altegio, від імені якого працює бот.\n"
-        "Що зробити: отримати новий user-токен (логін і пароль цього користувача), записати його у Vercel "
-        "і перевикласти бота. Напишіть Claude «Altegio 401» — він дасть готову команду."),
+        "Що перевірити в Altegio → Developer Hub → застосунок бота → API Access: застосунок підключений до філії, "
+        "доступи до записів і клієнтів увімкнені, Client Secret не перевипускали (якщо перевипускали — новий треба "
+        "записати у Vercel як ALTEGIO_CLIENT_SECRET і перевикласти бота). "
+        "Напишіть Claude «Altegio 401» — він підкаже."),
     "altegio_partner": (
         "⚠️ Altegio не приймає партнерський ключ бота (ALTEGIO_PARTNER_TOKEN): онлайн-запис у боті не працює.\n"
         "Що зробити: перевірити Partner Token у Altegio → Developer Hub і оновити його у Vercel."),

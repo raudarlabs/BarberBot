@@ -28,13 +28,15 @@ Responses are parsed leniently: JSON:API resource objects and legacy flat object
 from __future__ import annotations
 
 import asyncio
+import json as jsonlib
 import logging
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Iterable, List, Optional, Sequence
+from typing import Awaitable, Callable, Iterable, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -390,13 +392,104 @@ def _as_list(data) -> list:
 
 # ------------------------------------------------------------------ client
 
-class HttpAltegioClient:
-    """Async Altegio client. Pass `transport` to run against a fixture (see altegio_fixture.py)."""
+def token_url(base_url: str) -> str:
+    """https://api.alteg.io/api/v1 -> https://api.alteg.io/oauth/token"""
+    return base_url.rstrip("/").split("/api/v1")[0] + "/oauth/token"
 
-    def __init__(self, partner_token: str, user_token: str, base_url: str = DEFAULT_BASE_URL,
+
+TokenStore = Tuple[Callable[[], Awaitable[Optional[dict]]], Callable[[dict, int], Awaitable[None]],
+                   Callable[[], Awaitable[None]]]
+
+
+class AppToken:
+    """
+    Altegio OAuth application token (since 30 Dec 2026 the User Token no longer works):
+    POST /oauth/token with HTTP Basic client_id:client_secret and grant_type=client_credentials →
+    {"access_token", "expires_in": 3600}. No refresh token: a new one is requested when it expires.
+    It goes into the `User` slot of the usual header: "Bearer <partner token>, User <access token>".
+    Kept in memory, and in the bot's store (`store`) so each Vercel cold start does not ask again
+    (Altegio asks not to request a token per call). `invalidate()` after a 401.
+    """
+
+    MARGIN = 120  # seconds: renew a little before Altegio's expiry
+
+    def __init__(self, client_id: str, client_secret: str, url: str,
+                 transport: Optional[httpx.AsyncBaseTransport] = None, store: Optional[TokenStore] = None):
+        self.client_id, self.client_secret, self.url = client_id, client_secret, url
+        self._transport, self._store = transport, store
+        self._token: Optional[str] = None
+        self._exp = 0.0
+        self._lock = asyncio.Lock()
+        self.fetched = 0  # how many times a token was requested from Altegio (tests, diagnostics)
+
+    def _fresh(self) -> bool:
+        return bool(self._token) and time.time() < self._exp
+
+    async def get(self) -> str:
+        if self._fresh():
+            return self._token
+        async with self._lock:
+            if self._fresh():
+                return self._token
+            if self._store is not None:
+                try:
+                    rec = await self._store[0]()
+                    if rec and rec.get("t") and rec.get("exp", 0) > time.time():
+                        self._token, self._exp = rec["t"], float(rec["exp"])
+                        return self._token
+                except Exception as e:  # noqa: BLE001 — the cache is an optimisation
+                    logger.warning("altegio oauth cache read: %s", e)
+            token, ttl = await self._fetch()
+            self._token, self._exp = token, time.time() + max(60, ttl - self.MARGIN)
+            if self._store is not None:
+                try:
+                    await self._store[1]({"t": token, "exp": self._exp}, int(self._exp - time.time()))
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("altegio oauth cache write: %s", e)
+            return self._token
+
+    async def _fetch(self) -> Tuple[str, int]:
+        self.fetched += 1
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=15.0) as c:
+                resp = await c.post(self.url, auth=(self.client_id, self.client_secret),
+                                    data={"grant_type": "client_credentials"},
+                                    headers={"Accept": "application/json", "User-Agent": "barber-telegram-bot"})
+        except httpx.HTTPError as e:
+            raise AltegioError("oauth network: %s" % e) from e
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        token = body.get("access_token") if isinstance(body, dict) else None
+        if resp.status_code >= 400 or not token:
+            err = (body.get("error_description") or body.get("error")) if isinstance(body, dict) else None
+            # 400/401 from the token endpoint: wrong client id / secret, or the app is not connected
+            raise AltegioError("oauth: %s" % (err or "http %d" % resp.status_code),
+                               401 if resp.status_code in (400, 401) else resp.status_code, body)
+        return token, int(body.get("expires_in") or 3600)
+
+    async def invalidate(self) -> None:
+        self._token, self._exp = None, 0.0
+        if self._store is not None:
+            try:
+                await self._store[2]()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("altegio oauth cache drop: %s", e)
+
+
+class HttpAltegioClient:
+    """Async Altegio client. Pass `transport` to run against a fixture (see altegio_fixture.py).
+    Authorisation: `app_token` (OAuth application token, the way from 30 Dec 2026) or, until then, a
+    legacy `user_token`; the partner token is sent either way."""
+
+    def __init__(self, partner_token: str, user_token: Optional[str] = None, base_url: str = DEFAULT_BASE_URL,
                  tz: str = DEFAULT_TZ, transport: Optional[httpx.AsyncBaseTransport] = None,
-                 min_interval: float = 0.22, is_mock: bool = False, hidden_staff: Iterable[int] = ()):
+                 min_interval: float = 0.22, is_mock: bool = False, hidden_staff: Iterable[int] = (),
+                 app_token: Optional[AppToken] = None):
         self.tz = ZoneInfo(tz)
+        self._partner, self._user, self.app_token = partner_token, user_token, app_token
+        self.auth_mode = "oauth" if app_token is not None else "user_token"
         # Barbers still active in Altegio but no longer working at the shop (not offered anywhere).
         self.hidden_staff = set(int(x) for x in hidden_staff)
         self.is_mock = is_mock
@@ -408,7 +501,6 @@ class HttpAltegioClient:
             transport=transport,
             timeout=15.0,
             headers={
-                "Authorization": "Bearer %s, User %s" % (partner_token, user_token),
                 "Accept": "application/vnd.api.v2+json",
                 "Content-Type": "application/json",
                 "User-Agent": "barber-telegram-bot",
@@ -418,16 +510,27 @@ class HttpAltegioClient:
     async def aclose(self):
         await self._http.aclose()
 
+    async def auth_header(self) -> str:
+        user = await self.app_token.get() if self.app_token is not None else (self._user or "")
+        return "Bearer %s, User %s" % (self._partner, user)
+
     async def _request(self, method: str, path: str, params=None, json=None):
-        async with self._lock:
-            wait = self._min_interval - (time.monotonic() - self._last)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            self._last = time.monotonic()
-        try:
-            resp = await self._http.request(method, path, params=params, json=json)
-        except httpx.HTTPError as e:
-            raise AltegioError("network: %s" % e) from e
+        for attempt in (1, 2):
+            async with self._lock:
+                wait = self._min_interval - (time.monotonic() - self._last)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                self._last = time.monotonic()
+            headers = {"Authorization": await self.auth_header()}
+            try:
+                resp = await self._http.request(method, path, params=params, json=json, headers=headers)
+            except httpx.HTTPError as e:
+                raise AltegioError("network: %s" % e) from e
+            # An application token Altegio no longer accepts (expired early, secret reissued): a new one, once.
+            if resp.status_code == 401 and self.app_token is not None and attempt == 1:
+                await self.app_token.invalidate()
+                continue
+            break
         try:
             payload = resp.json() if resp.content else {}
         except ValueError:
@@ -694,14 +797,49 @@ def hidden_staff(env=None) -> List[int]:
     return [int(x) for x in raw.replace(";", ",").split(",") if x.strip().isdigit()]
 
 
+OAUTH_CACHE_KEY = "bb:altegio:oauth"
+
+
+def _token_store() -> Optional[TokenStore]:
+    """The bot's store (api/_kv.py) as the OAuth token cache, when one is configured."""
+    try:
+        api_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "api")
+        if api_dir not in sys.path:
+            sys.path.insert(0, api_dir)
+        import _kv
+        if not _kv.configured():
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+
+    async def load():
+        v = (await asyncio.to_thread(_kv.pipeline, ["GET", OAUTH_CACHE_KEY]))[0]
+        return jsonlib.loads(v) if v else None
+
+    async def save(rec, ttl):
+        await asyncio.to_thread(_kv.pipeline, ["SET", OAUTH_CACHE_KEY, jsonlib.dumps(rec), "EX", max(60, ttl)])
+
+    async def drop():
+        await asyncio.to_thread(_kv.pipeline, ["GETDEL", OAUTH_CACHE_KEY])
+
+    return load, save, drop
+
+
 def make_client(env=None) -> Optional[HttpAltegioClient]:
     """
-    Real client when both tokens are set; the recorded fixture when ALTEGIO_MOCK=1;
-    otherwise None (booking and reminders stay off - never show test data to real clients).
+    Real client: OAuth (ALTEGIO_PARTNER_TOKEN + ALTEGIO_CLIENT_ID + ALTEGIO_CLIENT_SECRET) when set,
+    else the legacy ALTEGIO_PARTNER_TOKEN + ALTEGIO_USER_TOKEN (stops working on 30 Dec 2026);
+    the recorded fixture when ALTEGIO_MOCK=1; otherwise None (booking and reminders stay off - never
+    show test data to real clients).
     """
     env = os.environ if env is None else env
     tz = env.get("ALTEGIO_TZ", DEFAULT_TZ)
     partner, user = env.get("ALTEGIO_PARTNER_TOKEN"), env.get("ALTEGIO_USER_TOKEN")
+    cid, secret = env.get("ALTEGIO_CLIENT_ID"), env.get("ALTEGIO_CLIENT_SECRET")
+    base = env.get("ALTEGIO_BASE_URL", DEFAULT_BASE_URL)
+    if partner and cid and secret:
+        return HttpAltegioClient(partner, None, base, tz, hidden_staff=hidden_staff(env),
+                                 app_token=AppToken(cid, secret, token_url(base), store=_token_store()))
     if partner and user:
         return HttpAltegioClient(partner, user, env.get("ALTEGIO_BASE_URL", DEFAULT_BASE_URL), tz,
                                  hidden_staff=hidden_staff(env))
@@ -709,5 +847,5 @@ def make_client(env=None) -> Optional[HttpAltegioClient]:
         from altegio_fixture import fixture_client
         logger.warning("ALTEGIO_MOCK=1: booking runs against the recorded fixture, nothing reaches Altegio")
         return fixture_client(tz=tz)
-    logger.warning("ALTEGIO_PARTNER_TOKEN / ALTEGIO_USER_TOKEN not set: booking and reminders are off")
+    logger.warning("Altegio tokens not set (ALTEGIO_PARTNER_TOKEN + ALTEGIO_CLIENT_ID/SECRET): booking and reminders are off")
     return None

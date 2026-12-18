@@ -50,16 +50,23 @@ def aggregate(items, keys):
 
 
 async def probe(path, params, agg=None):
-    partner, user = os.environ.get("ALTEGIO_PARTNER_TOKEN", ""), os.environ.get("ALTEGIO_USER_TOKEN", "")
-    headers = {"Authorization": "Bearer %s, User %s" % (partner, user),
-               "Accept": "application/vnd.api.v2+json", "User-Agent": "barber-telegram-bot"}
+    from altegio import make_client  # the bot's own client: OAuth app token, or the legacy user token
+    client = make_client()
+    if client is None:
+        return {"altegio": "not configured"}
+    try:
+        auth = await client.auth_header()
+        mode = client.auth_mode
+    finally:
+        await client.aclose()
+    headers = {"Authorization": auth, "Accept": "application/vnd.api.v2+json", "User-Agent": "barber-telegram-bot"}
     async with httpx.AsyncClient(base_url="https://api.alteg.io/api/v1", timeout=20) as c:
         r = await c.get(path, params=params, headers=headers)
     try:
         body = r.json()
     except ValueError:
         return {"status": r.status_code, "content_type": r.headers.get("content-type"), "text_len": len(r.text)}
-    out = {"status": r.status_code, "envelope": shape(body)}
+    out = {"status": r.status_code, "auth": mode, "envelope": shape(body)}
     data = body.get("data") if isinstance(body, dict) else body
     if isinstance(data, list) and data and all(isinstance(x, (str, int, float)) for x in data[:20]):
         out["sample"] = data[:60]  # dates / times only, never personal data
@@ -84,7 +91,7 @@ async def bot_view(location_id):
     try:
         now = datetime.now(client.tz)
         staff = await client.list_staff(location_id)
-        out = {"staff": [s.name for s in staff], "per_staff": {}}
+        out = {"auth": client.auth_mode, "staff": [s.name for s in staff], "per_staff": {}}
         for s in staff:
             services = await client.list_services(location_id, s.id)
             entry = {"services": len(services), "online_days": [], "first_day_times": []}

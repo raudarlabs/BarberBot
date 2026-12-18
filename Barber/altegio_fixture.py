@@ -38,6 +38,10 @@ class FixtureBackend:
         self.requests = []  # (method, path, params, body) for assertions
         self.fail_next = None  # (status, message) to simulate an API error once
         self.page_cap = None  # simulate a server that returns fewer rows per page than asked
+        # OAuth (application token): the app's credentials, tokens issued, tokens Altegio stopped accepting
+        self.oauth_client = ("app-id", "app-secret")
+        self.oauth_issued = []
+        self.oauth_revoked = set()
         self._next_id = 900000001
         self.transactions = []  # wire-format /transactions items (+ "_loc")
         self.overall = {}       # (loc, staff_id or None) -> wire-format analytics/overall data
@@ -102,7 +106,31 @@ class FixtureBackend:
 
     # -- routing
 
+    def _oauth_token(self, request: httpx.Request) -> httpx.Response:
+        """POST /oauth/token, client_credentials with HTTP Basic auth, like Altegio's."""
+        import base64
+        from urllib.parse import parse_qs
+        auth = request.headers.get("Authorization", "")
+        try:
+            cid, secret = base64.b64decode(auth.split(" ", 1)[1]).decode().split(":", 1)
+        except Exception:  # noqa: BLE001
+            cid = secret = ""
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        if (cid, secret) != self.oauth_client:
+            return httpx.Response(401, json={"error": "invalid_client", "error_description": "Client authentication failed"})
+        if form.get("grant_type") != "client_credentials" or "location_id" in form:
+            return httpx.Response(400, json={"error": "unauthorized_client"})
+        token = "app-token-%d" % (len(self.oauth_issued) + 1)
+        self.oauth_issued.append(token)
+        return httpx.Response(200, json={"access_token": token, "token_type": "Bearer", "expires_in": 3600, "scope": ""})
+
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            self.requests.append((request.method, "/oauth/token", {}, None))
+            return self._oauth_token(request)
+        user = request.headers.get("Authorization", "").rsplit("User ", 1)[-1]
+        if user in self.oauth_revoked:
+            return httpx.Response(401, json={"success": False, "data": None, "meta": {"message": "Unauthorized"}})
         path = request.url.path
         path = path[path.index("/api/v1") + len("/api/v1"):] if "/api/v1" in path else path
         params = dict(request.url.params)
@@ -335,11 +363,14 @@ class FixtureBackend:
         return self._ok(c)
 
 
-def fixture_client(fixture: Optional[dict] = None, tz: str = "Europe/Kyiv"):
-    """HttpAltegioClient wired to a FixtureBackend. The backend is on `client.backend`."""
+def fixture_client(fixture: Optional[dict] = None, tz: str = "Europe/Kyiv", oauth: bool = False, store=None):
+    """HttpAltegioClient wired to a FixtureBackend. The backend is on `client.backend`.
+    oauth=True: authorised with an application token (AppToken) instead of a user token."""
+    from altegio import DEFAULT_BASE_URL, AppToken, token_url
     backend = FixtureBackend(fixture, tz)
-    client = HttpAltegioClient("mock-partner", "mock-user", tz=tz,
-                               transport=httpx.MockTransport(backend.handler),
-                               min_interval=0, is_mock=True)
+    transport = httpx.MockTransport(backend.handler)
+    app = AppToken(*backend.oauth_client, token_url(DEFAULT_BASE_URL), transport=transport, store=store) if oauth else None
+    client = HttpAltegioClient("mock-partner", None if oauth else "mock-user", tz=tz,
+                               transport=transport, min_interval=0, is_mock=True, app_token=app)
     client.backend = backend
     return client

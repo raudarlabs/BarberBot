@@ -75,7 +75,7 @@ class HealthTests(Env):
         st = await health.check(self.client, LOCATIONS, self.bot, now)
         self.assertEqual((st["altegio_user"], st["altegio_partner"], st["db"]), ("error", "ok", "ok"))
         self.assertEqual([c for c, *_ in self.bot.out], [ADMIN])
-        self.assertIn("ALTEGIO_USER_TOKEN", self.bot.out[0][1])
+        self.assertIn("Altegio не приймає ключ доступу", self.bot.out[0][1])
         await health.check(self.client, LOCATIONS, self.bot, now + timedelta(minutes=30))
         self.assertEqual(len(self.bot.out), 1)                          # not again before 14:00
         await health.check(self.client, LOCATIONS, self.bot, now.replace(hour=15))
