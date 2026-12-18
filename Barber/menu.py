@@ -15,6 +15,7 @@ Needs in application.bot_data (besides booking's): "arcade_url", "shop" (config.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
@@ -65,6 +66,20 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
         is_persistent=True,
         input_field_placeholder=T.MENU_PLACEHOLDER,
     )
+
+
+# Every label a bottom menu has ever had: tapping one is a safe moment to swap in the current keyboard.
+MENU_LABELS = frozenset((
+    T.BOOK_BUTTON, T.MENU_FREE, T.MENU_REPEAT, T.MENU_VISITS, T.MENU_STYLE, T.MENU_GAMES, T.MENU_PRICES,
+    T.MENU_CONTACTS, T.MENU_BONUS, T.LEGACY_STYLE, T.LEGACY_GAMES, T.LEGACY_STYLE_UK, T.LEGACY_GAMES_UK,
+))
+
+
+def menu_version(keyboard: ReplyKeyboardMarkup = None) -> str:
+    """A short fingerprint of the bottom menu's buttons: it changes by itself whenever the layout does."""
+    kb = keyboard or main_menu_keyboard()
+    rows = "|".join(",".join(b.text for b in row) for row in kb.keyboard)
+    return hashlib.sha1(rows.encode()).hexdigest()[:8]
 
 
 def chat_menu_button(mode: str, arcade_url: str, booking_url: str, booking_text: str):
@@ -307,7 +322,7 @@ async def dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     fn = ROUTES.get(label)
     if fn is not None:
         await fn(update, context)
-        if label in (T.LEGACY_GAMES, T.LEGACY_GAMES_UK):
+        if label in (T.LEGACY_GAMES, T.LEGACY_GAMES_UK) and not getattr(context, "menu_refreshed", False):
             # An old keyboard is still on this phone: the games reply carries only inline buttons,
             # so send the new bottom menu to replace it.
             await _reply(update, T.MENU_UPDATED, _menu(context))

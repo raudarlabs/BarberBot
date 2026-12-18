@@ -289,8 +289,48 @@ async def record_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         logger.warning("record_chat failed: %s", e)
 
 
+MENU_SEEN = "bb:menuv"  # chat id -> menu.menu_version() of the bottom menu that chat was last sent
+MENU_VERSION = menu.menu_version(MAIN_MENU_KEYBOARD)
+SAFE_CALLBACKS = ("rm:", "rv:", "cb:")  # reminder, review and comeback buttons: no flow is waiting for typed input
+
+
+def _menu_moment(update: Update) -> str:
+    """When the client's bottom menu may be swapped: "send" (they tapped a menu button, or a reminder, review
+    or comeback button), "mark" (/help, plain /start or /start <source>: their reply carries the menu), else ""."""
+    msg = update.message
+    if msg is not None:
+        text = (msg.text or "").strip()
+        if text in ("/start", "/help") or (text.startswith("/start ") and not text.startswith("/start team_")):
+            return "mark"
+        return "send" if text in menu.MENU_LABELS else ""
+    q = update.callback_query
+    return "send" if q is not None and (q.data or "").startswith(SAFE_CALLBACKS) else ""
+
+
+async def refresh_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Silent menu update: a client who still has an older bottom menu gets the current one the next time
+    they use it (never mid-booking, never as a broadcast). Telegram has no way to push a keyboard otherwise."""
+    chat = update.effective_chat
+    if chat is None or chat.type != "private":
+        return
+    moment = _menu_moment(update)
+    if not moment:
+        return
+    try:
+        seen = ((await asyncio.to_thread(_kv.pipeline, ["HMGET", MENU_SEEN, str(chat.id)]))[0] or [None])[0]
+        if seen == MENU_VERSION:
+            return
+        if moment == "send":
+            await context.bot.send_message(chat.id, texts.MENU_UPDATED, reply_markup=MAIN_MENU_KEYBOARD)
+            context.menu_refreshed = True  # menu.dispatch then skips its own "old games button" refresh
+        await asyncio.to_thread(_kv.pipeline, ["HSET", MENU_SEEN, str(chat.id), MENU_VERSION])
+    except Exception as e:  # noqa: BLE001 - never block the update because of the menu
+        logger.warning("menu refresh failed: %s", e)
+
+
 def add_handlers(app: Application, persistent: bool = False) -> Application:
     app.add_handler(TypeHandler(Update, record_chat), group=-1)  # runs before, never stops, the handlers below
+    app.add_handler(TypeHandler(Update, refresh_menu), group=-2)  # one handler per group runs: own group
     for h in team.handlers():  # /start team_<token> must win over the plain /start below; /me
         app.add_handler(h)
     # Announcements to all bot users (barbers/admins): its text/photo step must win over booking and the

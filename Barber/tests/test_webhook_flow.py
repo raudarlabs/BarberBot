@@ -95,6 +95,11 @@ def buttons(calls):
     return []
 
 
+def webhook_bot():
+    import bot
+    return bot
+
+
 def texts(calls):
     return [p.get("text", "") for api, p in calls if api.startswith(("send", "edit")) and p.get("text")]
 
@@ -142,14 +147,44 @@ class WebhookFlow(unittest.TestCase):
     def test_legacy_keyboard_labels_and_games_button(self):
         calls = run(text_update(T.LEGACY_GAMES_UK))
         markups = [p.get("reply_markup") for api, p in calls if p.get("reply_markup")]
-        self.assertIn("keyboard", markups[-1])  # the old bottom keyboard gets replaced
-        self.assertIn(T.MENU_UPDATED, texts(calls))
+        self.assertTrue(any("keyboard" in m for m in markups))  # the old bottom keyboard gets replaced
+        self.assertEqual(texts(calls).count(T.MENU_UPDATED), 1)  # once, not by both refreshes
         markup = [m for m in markups if "inline_keyboard" in m][-1]
         webapps = [b for row in markup["inline_keyboard"] for b in row if "web_app" in b]
         self.assertTrue(webapps, markup)
         self.assertTrue(webapps[0]["web_app"]["url"].startswith("https://"))  # config may be loaded by another suite
         calls = run(text_update(T.LEGACY_STYLE_UK))
         self.assertTrue(texts(calls))
+
+    def menu_sent(self, calls):
+        return [p for api, p in calls if p.get("text") == T.MENU_UPDATED
+                and "keyboard" in (p.get("reply_markup") or {})]
+
+    def test_old_menu_is_replaced_once_on_the_next_menu_tap(self):
+        calls = run(text_update(T.MENU_CONTACTS))       # a client from before the new menu
+        sent = self.menu_sent(calls)
+        self.assertEqual(len(sent), 1)
+        labels = [b["text"] for row in sent[0]["reply_markup"]["keyboard"] for b in row]
+        self.assertIn(T.MENU_BONUS, labels)
+        self.assertGreater(len(texts(calls)), 1)        # and the contacts still answer
+        self.assertEqual(self.menu_sent(run(text_update(T.MENU_PRICES))), [])  # only once
+
+    def test_start_and_help_only_mark_the_menu_as_seen(self):
+        calls = run(text_update("/start"))
+        self.assertEqual(self.menu_sent(calls), [])      # /start's own reply carries the menu
+        self.assertEqual(self.menu_sent(run(text_update(T.MENU_CONTACTS))), [])
+
+    def test_no_refresh_while_typing_in_a_flow_or_after_the_layout_is_known(self):
+        self.assertEqual(self.menu_sent(run(text_update("привіт, а ви працюєте завтра?"))), [])
+        self.assertEqual(_kv.pipeline(["HMGET", "bb:menuv", "42"])[0], [None])  # free text is no menu moment
+        run(text_update(T.BOOK_BUTTON))                                         # booking starts: menu swapped
+        self.assertEqual(_kv.pipeline(["HMGET", "bb:menuv", "42"])[0], [webhook_bot().MENU_VERSION])
+        calls = run(callback_update("rv:297851:1:5"))
+        self.assertEqual(self.menu_sent(calls), [])                             # already has this layout
+
+    def test_reminder_button_refreshes_the_menu(self):
+        calls = run(callback_update("rv:297851:1:5"))
+        self.assertEqual(len(self.menu_sent(calls)), 1)
 
     def test_stale_conversation_is_dropped(self):
         run(text_update(T.BOOK_BUTTON))
